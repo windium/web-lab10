@@ -9,6 +9,21 @@
   color: #666;
 }
 
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.controls label,
+.book-form label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85em;
+  color: #444;
+}
+
 .state {
   padding: 16px;
   border: 1px dashed #bbb;
