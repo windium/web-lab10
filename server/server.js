@@ -1,6 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import { getAllBooks, getBookById, isDuplicate, createBook, replaceBook } from './booksStore.js';
+import { getAllBooks, getBookById, isDuplicate, createBook, replaceBook, deleteBook } from './booksStore.js';
 import { parseId, validateBook, pickPatchFields, validateListQuery } from './validate.js';
 
 const PORT = process.env.PORT || 3000;
@@ -129,6 +129,34 @@ app.patch('/api/books/:id', async (req, res) => {
 
   const book = await replaceBook(id, value);
   res.json(book);
+});
+
+app.delete('/api/books/:id', async (req, res) => {
+  const id = parseId(req.params.id);
+  if (id === null) return res.status(400).json({ error: `Book id must be a positive integer, got "${req.params.id}"` });
+
+  const deleted = await deleteBook(id);
+  if (!deleted) return res.status(404).json({ error: `Book ${id} not found` });
+
+  // 204 means "no content": end() sends the status with an empty body.
+  res.status(204).end();
+});
+
+// Computed from the current data on every request, never stored.
+app.get('/api/stats', async (req, res) => {
+  const all = await getAllBooks();
+  const read = all.filter((book) => book.read).length;
+  const rated = all.filter((book) => book.rating !== null);
+  const averageRating =
+    rated.length === 0
+      ? null
+      : Math.round((rated.reduce((sum, book) => sum + book.rating, 0) / rated.length) * 10) / 10;
+  const byGenre = all.reduce(
+    (counts, book) => ({ ...counts, [book.genre]: (counts[book.genre] ?? 0) + 1 }),
+    {},
+  );
+
+  res.json({ total: all.length, read, unread: all.length - read, averageRating, byGenre });
 });
 
 app.listen(PORT, () => {
