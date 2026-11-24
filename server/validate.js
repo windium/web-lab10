@@ -14,6 +14,7 @@ export function parseId(raw) {
 }
 
 function checkText(name, value) {
+  if (value === undefined || value === null) return `${name} is required`;
   if (typeof value !== 'string') return `${name} must be a string`;
   const trimmed = value.trim();
   if (trimmed.length < 1 || trimmed.length > 100) {
@@ -35,9 +36,11 @@ export function validateBook(body) {
   const textError = checkText('title', title) || checkText('author', author);
   if (textError) return { error: textError };
 
+  if (year === undefined || year === null) return { error: 'year is required' };
   if (!Number.isInteger(year) || year < 1000 || year > currentYear) {
     return { error: `year must be an integer between 1000 and ${currentYear}` };
   }
+  if (genre === undefined || genre === null) return { error: 'genre is required' };
   if (!GENRES.includes(genre)) {
     return { error: `genre must be one of: ${GENRES.join(', ')}` };
   }
