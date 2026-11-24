@@ -59,16 +59,14 @@ export function validateBook(body) {
   };
 }
 
-// Only these fields may be changed by PATCH; anything else is ignored.
+// Only these fields may be changed by PATCH; anything else (including id) is ignored.
+// A body with no known field changes nothing and returns the book as it is.
 export function pickPatchFields(body) {
   if (!isPlainObject(body)) return { error: 'Request body must be a JSON object' };
   const allowed = ['title', 'author', 'year', 'genre', 'read', 'rating'];
   const changes = Object.fromEntries(
     Object.entries(body).filter(([key]) => allowed.includes(key)),
   );
-  if (Object.keys(changes).length === 0) {
-    return { error: `PATCH body must contain at least one of: ${allowed.join(', ')}` };
-  }
   return { value: changes };
 }
 
