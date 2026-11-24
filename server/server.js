@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
-import { getAllBooks, getBookById, isDuplicate, createBook } from './booksStore.js';
-import { parseId, validateBook, validateListQuery } from './validate.js';
+import { getAllBooks, getBookById, isDuplicate, createBook, replaceBook } from './booksStore.js';
+import { parseId, validateBook, pickPatchFields, validateListQuery } from './validate.js';
 
 const PORT = process.env.PORT || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
@@ -88,6 +88,47 @@ app.post('/api/books', async (req, res) => {
 
   const book = await createBook(value);
   res.status(201).location(`/api/books/${book.id}`).json(book);
+});
+
+// PUT replaces the whole book: the body must be complete.
+app.put('/api/books/:id', async (req, res) => {
+  const id = parseId(req.params.id);
+  if (id === null) return res.status(400).json({ error: `Book id must be a positive integer, got "${req.params.id}"` });
+
+  const { error, value } = validateBook(req.body);
+  if (error) return res.status(400).json({ error });
+
+  const existing = await getBookById(id);
+  if (!existing) return res.status(404).json({ error: `Book ${id} not found` });
+
+  if (await isDuplicate(value, id)) {
+    return res.status(409).json({ error: `Another book titled "${value.title}" by ${value.author} already exists` });
+  }
+
+  const book = await replaceBook(id, value);
+  res.json(book);
+});
+
+// PATCH changes only the fields sent; the merged result must still be a valid book.
+app.patch('/api/books/:id', async (req, res) => {
+  const id = parseId(req.params.id);
+  if (id === null) return res.status(400).json({ error: `Book id must be a positive integer, got "${req.params.id}"` });
+
+  const picked = pickPatchFields(req.body);
+  if (picked.error) return res.status(400).json({ error: picked.error });
+
+  const existing = await getBookById(id);
+  if (!existing) return res.status(404).json({ error: `Book ${id} not found` });
+
+  const { error, value } = validateBook({ ...existing, ...picked.value });
+  if (error) return res.status(400).json({ error });
+
+  if (await isDuplicate(value, id)) {
+    return res.status(409).json({ error: `Another book titled "${value.title}" by ${value.author} already exists` });
+  }
+
+  const book = await replaceBook(id, value);
+  res.json(book);
 });
 
 app.listen(PORT, () => {
