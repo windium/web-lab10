@@ -1,5 +1,7 @@
 import express from 'express';
 import cors from 'cors';
+import { getAllBooks, getBookById } from './booksStore.js';
+import { parseId, validateListQuery } from './validate.js';
 
 const PORT = process.env.PORT || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
@@ -14,6 +16,66 @@ app.use(express.json());
 
 app.get('/api/health', async (req, res) => {
   res.json({ status: 'ok' });
+});
+
+// Compare two books by one field. Books without a rating always go last,
+// whatever the order, so the null check happens before applying `order`.
+function compareBooks(a, b, sort, order) {
+  const direction = order === 'desc' ? -1 : 1;
+  if (sort === 'rating') {
+    if (a.rating === null && b.rating === null) return a.id - b.id;
+    if (a.rating === null) return 1;
+    if (b.rating === null) return -1;
+  }
+  let result;
+  if (sort === 'title' || sort === 'author') {
+    result = a[sort].localeCompare(b[sort], undefined, { sensitivity: 'base' });
+  } else {
+    result = a[sort] - b[sort];
+  }
+  // Tie-breaker on id keeps the order stable and predictable.
+  return result !== 0 ? result * direction : a.id - b.id;
+}
+
+app.get('/api/books', async (req, res) => {
+  const { error, value: options } = validateListQuery(req.query);
+  if (error) return res.status(400).json({ error });
+
+  const all = await getAllBooks();
+  const filtered = all.filter((book) => {
+    if (options.genre !== null && book.genre !== options.genre) return false;
+    if (options.read !== null && book.read !== options.read) return false;
+    if (options.q !== null) {
+      // Search title and author separately so a match cannot span both.
+      const inTitle = book.title.toLowerCase().includes(options.q);
+      const inAuthor = book.author.toLowerCase().includes(options.q);
+      if (!inTitle && !inAuthor) return false;
+    }
+    return true;
+  });
+
+  // toSorted() returns a new array; the stored data is never reordered.
+  const sorted = filtered.toSorted((a, b) => compareBooks(a, b, options.sort, options.order));
+  const start = (options.page - 1) * options.limit;
+  const items = sorted.slice(start, start + options.limit);
+
+  res.json({
+    items,
+    total: sorted.length,
+    page: options.page,
+    limit: options.limit,
+    totalPages: Math.max(1, Math.ceil(sorted.length / options.limit)),
+  });
+});
+
+app.get('/api/books/:id', async (req, res) => {
+  const id = parseId(req.params.id);
+  if (id === null) return res.status(400).json({ error: `Book id must be a positive integer, got "${req.params.id}"` });
+
+  const book = await getBookById(id);
+  if (!book) return res.status(404).json({ error: `Book ${id} not found` });
+
+  res.json(book);
 });
 
 app.listen(PORT, () => {
