@@ -106,7 +106,8 @@ All responses are JSON. Every error has the shape `{ "error": "message" }`.
 
 Two books cannot have the same title **and** author (compared case-insensitively) → 409.
 For PATCH the existing book and the changes are merged first, and the merged book must pass the same
-validation as a complete book; unknown fields are ignored.
+validation as a complete book; unknown fields (and `id`) are ignored, so a body with no known field returns
+the book unchanged.
 
 ### Query options for `GET /api/books`
 
@@ -496,9 +497,10 @@ preflight. The Network tab showed two rows for the same URL:
 | 1 | `OPTIONS` | `http://localhost:3000/api/books/5`   | 204 No Content |
 | 2 | `PATCH`   | `http://localhost:3000/api/books/5`   | 200 OK         |
 
-The preflight request carried `Origin: http://localhost:5173`, `Access-Control-Request-Method: PATCH`
-and `Access-Control-Request-Headers: content-type`. Its response headers were the ones shown in
-request 15 above:
+The browser's network log gave me the method and status of the two rows. To show the headers I replayed
+the same preflight with curl (request 15 above), sending the headers a browser sends for this request
+(`Origin: http://localhost:5173`, `Access-Control-Request-Method: PATCH`,
+`Access-Control-Request-Headers: content-type`). The response headers were:
 
 ```
 HTTP/1.1 204 No Content
@@ -530,14 +532,14 @@ than one book, so returning 404 for a missing id or using `Location: /api/books?
 `DELETE /api/books` without the parameter would look like "delete the whole collection".
 
 **2. Body parsing (experiment).** I moved `app.use(express.json())` below all the routes and sent a valid
-`POST /api/books` with curl. Inside the handler `req.body` was `undefined` (I logged it), because the routes
-ran before the middleware that reads and parses the body ever got a chance. The POST returned
+`POST /api/books` with curl. Inside the handler `req.body` was `undefined` (I added a `console.log` and the
+server printed `req.body is undefined`), because the routes ran before the middleware that reads and parses the body ever got a chance. The POST returned
 **400 `{"error":"Request body must be a JSON object"}`** – my validation caught it; without validation the
 handler would have crashed trying to read `undefined.title`. Middleware runs in the order it is registered,
 so the parser has to come first.
 
 **3. One response (experiment).** I removed the `return` in front of
-`res.status(404).json(...)` in `GET /api/books/:id` and requested `/api/books/999`. The client still got the
+`res.status(404).json(...)` in `GET /api/books/:id` and requested `/api/books/99`. The client still got the
 404, but the handler kept running and reached `res.json(book)`, which tried to send a second response. Node
 threw `ERR_HTTP_HEADERS_SENT: Cannot set headers after they are sent to the client`. Because the handler is
 async, Express 5 passed this error to my error middleware, which at first tried to send a 500 and threw the
@@ -568,8 +570,10 @@ only place that sees every request and protects the stored data, so it must vali
 Some rules can also only be checked on the server, for example the duplicate title + author (409), which
 depends on data the client may not have.
 
-**7. State.** After restarting the server the book I had created was gone, the deleted book was back, the
-ratings I had changed were back to their seed values, and the next new book got id 8 again. The data only
+**7. State.** After restarting the server the book I had created was gone, the ratings I had changed were
+back to their seed values, and the next new book got id 8 again. I also deleted seed book 2 ("1984"),
+checked that `GET /api/books/2` returned 404, restarted the server, and the same request returned the book
+again. The data only
 lives in a JavaScript variable inside the Node process's memory; when the process stops, that memory is
 freed. To keep the data across restarts it has to be stored outside the process, in a file or (better) a
 database.
@@ -601,8 +605,9 @@ database.
   effect's cleanup calls `controller.abort()`, which runs before the next run of the effect (when a filter
   changes) and on unmount. The aborted `fetch` rejects with a `DOMException` whose `name` is
   `'AbortError'`; the effect checks `err.name === 'AbortError'` and simply returns, so an old response can
-  never overwrite a newer one and the cancellation is not shown as an error. In the Network tab the old
-  requests appear as "(canceled)" while typing in the search box.
+  never overwrite a newer one and the cancellation is not shown as an error. When I changed the genre, sort
+  and order selects quickly one after another, the browser's network log showed the older
+  `GET /api/books?...` requests as failed with `net::ERR_ABORTED` and only the last one with 200.
 
 ## Challenges
 
