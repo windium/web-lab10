@@ -159,6 +159,13 @@ app.get('/api/stats', async (req, res) => {
   res.json({ total: all.length, read, unread: all.length - read, averageRating, byGenre });
 });
 
+// Deliberate failure, kept on purpose to prove that an error thrown inside an
+// async handler reaches the error middleware (documented in the README).
+app.get('/api/crash', async (req, res) => {
+  await getAllBooks();
+  throw new Error('Deliberate crash to test the error-handling middleware');
+});
+
 // Any /api request that reached this point matched no route.
 // (Express 5: app.use with a path prefix instead of the old app.get('*') wildcard.)
 app.use('/api', (req, res) => {
