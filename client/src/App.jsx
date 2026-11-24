@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { getStats, listBooks } from './api/books.js';
+import { createBook, getStats, listBooks } from './api/books.js';
 import { INITIAL_FILTERS } from './constants.js';
+import BookForm from './components/BookForm.jsx';
 import BookList from './components/BookList.jsx';
 import Controls from './components/Controls.jsx';
 import StatsPanel from './components/StatsPanel.jsx';
@@ -59,6 +60,13 @@ export default function App() {
   // Called after the server confirmed a change: reload the list and the stats.
   const refresh = () => setRefreshKey((key) => key + 1);
 
+  // The form shows the server's error if this throws; the list only changes
+  // after the server answered 201.
+  async function handleCreate(book) {
+    await createBook(book);
+    refresh();
+  }
+
   return (
     <main className="app">
       <header>
@@ -67,6 +75,7 @@ export default function App() {
       </header>
       <div className="layout">
         <section className="books">
+          <BookForm onSubmit={handleCreate} />
           <Controls filters={filters} onChange={setFilters} />
           <BookList books={books} loading={loading} error={error} />
         </section>
