@@ -159,6 +159,27 @@ app.get('/api/stats', async (req, res) => {
   res.json({ total: all.length, read, unread: all.length - read, averageRating, byGenre });
 });
 
+// Any /api request that reached this point matched no route.
+// (Express 5: app.use with a path prefix instead of the old app.get('*') wildcard.)
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+
+// Error-handling middleware: four parameters, registered after every route.
+// Express 5 forwards errors thrown (or rejected) inside async handlers here.
+app.use((err, req, res, next) => {
+  // express.json() throws this when the body is not valid JSON.
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: `Malformed JSON in request body: ${err.message}` });
+  }
+  // Other client errors from express.json() (body too large, bad charset...) keep their status.
+  if (err.expose && err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({ error: err.message });
+  }
+  console.error(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl} failed:`, err);
+  res.status(500).json({ error: 'Something went wrong' });
+});
+
 app.listen(PORT, () => {
   console.log(`Reading List API on http://localhost:${PORT} (allowed origin: ${CLIENT_ORIGIN})`);
 });
