@@ -518,3 +518,106 @@ PATCH /api/books/5 -> 200 (126 ms, origin: http://localhost:5173)
 
 A plain `GET` (list, stats) does not need a preflight: it only needs the
 `Access-Control-Allow-Origin` header on the response.
+
+## Reasoning questions
+
+**1. Parameters.** The id identifies *which* resource the request is about, so it is part of the path:
+`/api/books/3` is the address of one book, and PUT, PATCH and DELETE act on that address. `genre`, `sort`
+and the others do not name a resource; they only change *how* the collection `/api/books` is shown
+(filtered, ordered, paged), and they are optional and can be combined, which is what query parameters are
+for. If the id were in the query string (`/api/books?id=3`) the URL would describe a filtered list rather
+than one book, so returning 404 for a missing id or using `Location: /api/books?id=3` would feel wrong, and
+`DELETE /api/books` without the parameter would look like "delete the whole collection".
+
+**2. Body parsing (experiment).** I moved `app.use(express.json())` below all the routes and sent a valid
+`POST /api/books` with curl. Inside the handler `req.body` was `undefined` (I logged it), because the routes
+ran before the middleware that reads and parses the body ever got a chance. The POST returned
+**400 `{"error":"Request body must be a JSON object"}`** – my validation caught it; without validation the
+handler would have crashed trying to read `undefined.title`. Middleware runs in the order it is registered,
+so the parser has to come first.
+
+**3. One response (experiment).** I removed the `return` in front of
+`res.status(404).json(...)` in `GET /api/books/:id` and requested `/api/books/999`. The client still got the
+404, but the handler kept running and reached `res.json(book)`, which tried to send a second response. Node
+threw `ERR_HTTP_HEADERS_SENT: Cannot set headers after they are sent to the client`. Because the handler is
+async, Express 5 passed this error to my error middleware, which at first tried to send a 500 and threw the
+same error again (the log even said `-> 500` although the client had received a 404). I fixed the middleware
+to check `res.headersSent` and only log in that case. The lesson: `res.json()` does not stop the function,
+so every early response needs `return`.
+
+**4. PUT and PATCH.** PATCH is better for the small actions in the list: ticking "Read" sends only
+`{ "read": true }`, and choosing stars sends only `{ "rating": 4 }`. The client does not need to know or
+resend the other fields, and two quick changes to different fields cannot overwrite each other with old
+values. PUT is the better choice for the edit form, where the user sees and submits the whole book: the
+form *is* the new version of the book, and a field the user cleared should really be reset (in request
+10b the PUT without `read`/`rating` reset them to `false`/`null`).
+
+**5. CORS (experiment).** I started the server with `CLIENT_ORIGIN=http://localhost:5999` and reloaded the
+client. The list and the stats showed my error message, and the console showed:
+`Access to fetch at 'http://localhost:3000/api/books?order=asc' from origin 'http://localhost:5173' has been
+blocked by CORS policy: The 'Access-Control-Allow-Origin' header has a value 'http://localhost:5999' that is
+not equal to the supplied origin.` The server **did** log the requests
+(`GET /api/books?order=asc -> 200 (origin: http://localhost:5173)`): it received them and answered normally.
+CORS is enforced by the browser, which reads the response headers and refuses to give the response to the
+page's JavaScript. curl is not a browser and does not apply the same-origin policy, so the same request with
+curl still returned 200 with the data.
+
+**6. Validation.** The client form is only a convenience for the user: anyone can bypass it with curl,
+Postman, the browser's dev tools, an old version of the client, or a bug in the client. The server is the
+only place that sees every request and protects the stored data, so it must validate everything itself.
+Some rules can also only be checked on the server, for example the duplicate title + author (409), which
+depends on data the client may not have.
+
+**7. State.** After restarting the server the book I had created was gone, the deleted book was back, the
+ratings I had changed were back to their seed values, and the next new book got id 8 again. The data only
+lives in a JavaScript variable inside the Node process's memory; when the process stops, that memory is
+freed. To keep the data across restarts it has to be stored outside the process, in a file or (better) a
+database.
+
+## Self-study notes
+
+- **URLSearchParams** ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/URLSearchParams)). It builds
+  a query string and percent-encodes each key and value, so a search like `tolkien & co` or `c++` cannot
+  break the URL or add a fake parameter. In `client/src/api/books.js`, `toQueryString()` appends only the
+  non-empty filters and calls `toString()`.
+- **localeCompare** ([MDN](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/localeCompare)).
+  `a.localeCompare(b)` returns a negative number, 0 or a positive number, which is exactly what a sort
+  comparator needs, and it orders letters alphabetically instead of by UTF-16 code (where every capital
+  letter comes before every lowercase letter). With `{ sensitivity: 'base' }` case and accents are ignored.
+  I used it for the `title` and `author` sorts; numbers (`year`, `rating`) use subtraction. I also learned
+  about `Array.prototype.toSorted()`, which returns a sorted copy so the original array is not changed.
+- **import.meta.env in Vite** ([Vite docs: Env Variables and Modes](https://vite.dev/guide/env-and-mode)).
+  Vite loads `.env` files and replaces `import.meta.env.VITE_...` with the value **at build time**. Only
+  variables starting with `VITE_` are exposed, because everything in the client bundle is public; the
+  prefix stops secrets in the same `.env` (for example a database password) from leaking to the browser.
+  The dev server must be restarted after changing `.env`.
+- **Empty 204 in Express 5** ([Express 5 API: res.end / res.sendStatus](https://expressjs.com/en/5x/api.html#res.sendStatus)).
+  A 204 response must not have a body. I used `res.status(204).end()`, which sends just the status and
+  headers. (`res.sendStatus(204)` also works; `res.status(204).json(...)` would be wrong.) On the client the
+  shared helper checks `response.status === 204` and returns `null` instead of calling `response.json()`,
+  which would throw on an empty body.
+- **Cancelling fetch** ([MDN: AbortController](https://developer.mozilla.org/en-US/docs/Web/API/AbortController)).
+  Each run of the list effect creates an `AbortController` and passes `controller.signal` to `fetch`. The
+  effect's cleanup calls `controller.abort()`, which runs before the next run of the effect (when a filter
+  changes) and on unmount. The aborted `fetch` rejects with a `DOMException` whose `name` is
+  `'AbortError'`; the effect checks `err.name === 'AbortError'` and simply returns, so an old response can
+  never overwrite a newer one and the cancellation is not shown as an error. In the Network tab the old
+  requests appear as "(canceled)" while typing in the search box.
+
+## Challenges
+
+- **Rating vs. read.** With the rule "a rating is only allowed when read is true", unticking *Read* on a
+  rated book with `PATCH { "read": false }` fails validation, because the merged book would be unread with
+  a rating. The client now sends `{ "read": false, "rating": null }` in that case, and the rating select is
+  disabled for unread books.
+- **Repeated query parameters.** Express gives an array instead of a string for `?genre=a&genre=b`.
+  Checking `typeof value !== 'string'` for every query value turned that into a clear 400.
+- **Sorting nulls last in both directions.** Simply reversing the comparator for `desc` would put the
+  unrated books first. The null check happens before the direction is applied.
+- **Immutable store.** Every change in `booksStore.js` builds a new array (`[...books, book]`, `map`,
+  `filter`) and new objects, and reads return copies, so code outside the store cannot change the data.
+- **The missing `return` experiment** showed that my first error middleware could itself crash when a
+  response had already been sent; it now checks `res.headersSent`.
+- **CORS errors in the client.** The browser hides the reason for a CORS failure from JavaScript
+  (`fetch` just rejects with `TypeError: Failed to fetch`), so the client message says the server is down
+  *or* the request was blocked by CORS, and the real reason is in the console.
