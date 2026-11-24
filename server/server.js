@@ -8,6 +8,16 @@ const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
 
 const app = express();
 
+// Small request logger: shows every request the server receives, with its Origin.
+app.use((req, res, next) => {
+  const started = Date.now();
+  res.on('finish', () => {
+    const origin = req.get('Origin') ?? '-';
+    console.log(`${req.method} ${req.originalUrl} -> ${res.statusCode} (${Date.now() - started} ms, origin: ${origin})`);
+  });
+  next();
+});
+
 // Only the client's exact origin may call the API from a browser.
 app.use(cors({ origin: CLIENT_ORIGIN }));
 
