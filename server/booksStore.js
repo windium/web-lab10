@@ -41,7 +41,7 @@ export async function isDuplicate(candidate, ignoreId = null) {
 
 export async function createBook(data) {
   await delay();
-  const book = { ...data, id: nextId };
+  const book = { id: nextId, ...data };
   nextId += 1;
   books = [...books, book];
   return { ...book };
@@ -50,7 +50,7 @@ export async function createBook(data) {
 export async function replaceBook(id, data) {
   await delay();
   if (!books.some((b) => b.id === id)) return null;
-  const updated = { ...data, id };
+  const updated = { id, ...data };
   books = books.map((b) => (b.id === id ? updated : b));
   return { ...updated };
 }
