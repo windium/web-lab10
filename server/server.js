@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
-import { getAllBooks, getBookById } from './booksStore.js';
-import { parseId, validateListQuery } from './validate.js';
+import { getAllBooks, getBookById, isDuplicate, createBook } from './booksStore.js';
+import { parseId, validateBook, validateListQuery } from './validate.js';
 
 const PORT = process.env.PORT || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
@@ -76,6 +76,18 @@ app.get('/api/books/:id', async (req, res) => {
   if (!book) return res.status(404).json({ error: `Book ${id} not found` });
 
   res.json(book);
+});
+
+app.post('/api/books', async (req, res) => {
+  const { error, value } = validateBook(req.body);
+  if (error) return res.status(400).json({ error });
+
+  if (await isDuplicate(value)) {
+    return res.status(409).json({ error: `A book titled "${value.title}" by ${value.author} already exists` });
+  }
+
+  const book = await createBook(value);
+  res.status(201).location(`/api/books/${book.id}`).json(book);
 });
 
 app.listen(PORT, () => {
