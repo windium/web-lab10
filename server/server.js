@@ -185,6 +185,12 @@ app.use('/api', (req, res) => {
 // Error-handling middleware: four parameters, registered after every route.
 // Express 5 forwards errors thrown (or rejected) inside async handlers here.
 app.use((err, req, res, next) => {
+  // A response was already (partly) sent: we cannot send a second one.
+  // Log it and let Express's default handler close the connection.
+  if (res.headersSent) {
+    console.error(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl} failed after the response was sent:`, err.message);
+    return next(err);
+  }
   // express.json() throws this when the body is not valid JSON.
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: `Malformed JSON in request body: ${err.message}` });
