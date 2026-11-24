@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createBook, getStats, listBooks } from './api/books.js';
+import { createBook, deleteBook, getStats, listBooks, replaceBook, updateBook } from './api/books.js';
 import { INITIAL_FILTERS } from './constants.js';
 import BookForm from './components/BookForm.jsx';
 import BookList from './components/BookList.jsx';
@@ -67,6 +67,28 @@ export default function App() {
     refresh();
   }
 
+  // Replace one book with the version the server sent back (new array, new list).
+  const showUpdated = (updated) =>
+    setBooks((current) => current.map((b) => (b.id === updated.id ? updated : b)));
+
+  async function handleReplace(id, book) {
+    const updated = await replaceBook(id, book); // PUT: the whole book
+    showUpdated(updated);
+    refresh(); // the change may affect the current filter/sort and the stats
+  }
+
+  async function handlePatch(id, changes) {
+    const updated = await updateBook(id, changes); // PATCH: only the changed fields
+    showUpdated(updated);
+    refresh();
+  }
+
+  async function handleDelete(id) {
+    await deleteBook(id); // 204, no body
+    setBooks((current) => current.filter((b) => b.id !== id));
+    refresh();
+  }
+
   return (
     <main className="app">
       <header>
@@ -77,7 +99,14 @@ export default function App() {
         <section className="books">
           <BookForm onSubmit={handleCreate} />
           <Controls filters={filters} onChange={setFilters} />
-          <BookList books={books} loading={loading} error={error} />
+          <BookList
+            books={books}
+            loading={loading}
+            error={error}
+            onPatch={handlePatch}
+            onReplace={handleReplace}
+            onDelete={handleDelete}
+          />
         </section>
         <StatsPanel stats={stats} error={statsError} />
       </div>

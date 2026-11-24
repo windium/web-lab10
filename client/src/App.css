@@ -140,6 +140,51 @@
   flex-direction: column;
 }
 
+.book-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.book-editing {
+  display: block;
+}
+
+.book-editing .book-form {
+  margin-bottom: 0;
+}
+
+.item-error {
+  color: #c0392b;
+  font-size: 0.85em;
+}
+
+button {
+  padding: 4px 10px;
+  border: 1px solid #999;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button.danger {
+  border-color: #c0392b;
+  color: #c0392b;
+}
+
 .book-meta {
   color: #666;
   font-size: 0.9em;
