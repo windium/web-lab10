@@ -18,7 +18,11 @@ async function request(path, { method = 'GET', body, signal } = {}) {
     response = await fetch(`${BASE_URL}${path}`, options);
   } catch (err) {
     if (err.name === 'AbortError') throw err; // let callers ignore cancelled requests
-    throw new Error(`Cannot reach the API at ${BASE_URL}. Is the server running? (${err.message})`);
+    // fetch only rejects for network problems, and the browser hides the details of
+    // a CORS failure from JavaScript, so both end up here.
+    throw new Error(
+      `Cannot reach the API at ${BASE_URL}: the server is down or the request was blocked by CORS (${err.message})`,
+    );
   }
 
   // 204 No Content: there is no body to parse.
