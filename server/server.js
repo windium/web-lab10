@@ -3,8 +3,6 @@ import cors from 'cors';
 import mongoose from 'mongoose';
 import Author from './models/Author.js';
 import Book, { GENRES } from './models/Book.js';
-import { getAllBooks, getBookById, isDuplicate, createBook, replaceBook, deleteBook } from './booksStore.js';
-import { parseId, validateBook, pickPatchFields, validateListQuery } from './validate.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
