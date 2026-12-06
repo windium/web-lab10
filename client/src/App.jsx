@@ -25,7 +25,7 @@ export default function App() {
 
     listBooks(filters, { signal: controller.signal })
       .then((data) => {
-        setBooks(data.items);
+        setBooks(data.books);
         setTotal(data.total);
         setError(null);
         setLoading(false);
