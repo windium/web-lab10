@@ -236,68 +236,94 @@ app.get('/api/books/:id', async (req, res, next) => {
   }
 });
 
-app.post('/api/books', async (req, res) => {
-  const { error, value } = validateBook(req.body);
-  if (error) return res.status(400).json({ error });
+// ---------------------------------------------------------------------------
+// Books: changing
+// ---------------------------------------------------------------------------
 
-  if (await isDuplicate(value)) {
-    return res.status(409).json({ error: `A book titled "${value.title}" by ${value.author} already exists` });
+const BOOK_FIELDS = ['title', 'author', 'year', 'genre', 'read', 'rating', 'tags'];
+// What an optional field returns to when a PUT body leaves it out.
+const BOOK_DEFAULTS = { genre: 'other', read: false, rating: null, tags: [] };
+
+// MongoDB does not check references, so the API makes sure that `author` is the id
+// of an author who exists. Returns an error message, or null when everything is fine.
+async function checkAuthor(authorId) {
+  if (authorId === undefined) return null; // a missing author is reported by the schema ("required")
+  if (typeof authorId !== 'string' || !isValidId(authorId)) {
+    return `author must be the id of an existing author (got ${JSON.stringify(authorId)})`;
   }
+  const exists = await Author.exists({ _id: authorId });
+  return exists ? null : `There is no author with id ${authorId}`;
+}
 
-  const book = await createBook(value);
-  res.status(201).location(`/api/books/${book.id}`).json(book);
+app.post('/api/books', async (req, res, next) => {
+  const fields = pick(req.body, BOOK_FIELDS);
+  try {
+    const authorError = await checkAuthor(fields.author);
+    if (authorError) return res.status(400).json({ error: authorError });
+
+    const book = await Book.create(fields);
+    await book.populate('author', 'name');
+    res.status(201).location(`/api/books/${book.id}`).json(book);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
 });
 
-// PUT replaces the whole book: the body must be complete.
-app.put('/api/books/:id', async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) return res.status(400).json({ error: `Book id must be a positive integer, got "${req.params.id}"` });
+// PUT replaces the book: the body must be complete, and optional fields that are left
+// out go back to their defaults. find -> change -> save() so the schema validates it all.
+app.put('/api/books/:id', async (req, res, next) => {
+  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+  const fields = pick(req.body, BOOK_FIELDS);
+  try {
+    const book = await Book.findById(req.params.id);
+    if (!book) return res.status(404).json({ error: `Book ${req.params.id} not found` });
 
-  const { error, value } = validateBook(req.body);
-  if (error) return res.status(400).json({ error });
+    const authorError = await checkAuthor(fields.author);
+    if (authorError) return res.status(400).json({ error: authorError });
 
-  const existing = await getBookById(id);
-  if (!existing) return res.status(404).json({ error: `Book ${id} not found` });
-
-  if (await isDuplicate(value, id)) {
-    return res.status(409).json({ error: `Another book titled "${value.title}" by ${value.author} already exists` });
+    for (const field of BOOK_FIELDS) {
+      // A required field that is missing becomes undefined, so save() reports it as required.
+      book.set(field, fields[field] !== undefined ? fields[field] : BOOK_DEFAULTS[field]);
+    }
+    await book.save();
+    await book.populate('author', 'name');
+    res.json(book);
+  } catch (err) {
+    handleDbError(err, res, next);
   }
-
-  const book = await replaceBook(id, value);
-  res.json(book);
 });
 
-// PATCH changes only the fields sent; the merged result must still be a valid book.
-app.patch('/api/books/:id', async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) return res.status(400).json({ error: `Book id must be a positive integer, got "${req.params.id}"` });
+// PATCH changes only the fields sent; save() then validates the whole merged book,
+// so the rating rule also works when only `read` or only `rating` is sent.
+app.patch('/api/books/:id', async (req, res, next) => {
+  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+  const fields = pick(req.body, BOOK_FIELDS);
+  try {
+    const book = await Book.findById(req.params.id);
+    if (!book) return res.status(404).json({ error: `Book ${req.params.id} not found` });
 
-  const picked = pickPatchFields(req.body);
-  if (picked.error) return res.status(400).json({ error: picked.error });
+    const authorError = await checkAuthor(fields.author);
+    if (authorError) return res.status(400).json({ error: authorError });
 
-  const existing = await getBookById(id);
-  if (!existing) return res.status(404).json({ error: `Book ${id} not found` });
-
-  const { error, value } = validateBook({ ...existing, ...picked.value });
-  if (error) return res.status(400).json({ error });
-
-  if (await isDuplicate(value, id)) {
-    return res.status(409).json({ error: `Another book titled "${value.title}" by ${value.author} already exists` });
+    book.set(fields);
+    await book.save();
+    await book.populate('author', 'name');
+    res.json(book);
+  } catch (err) {
+    handleDbError(err, res, next);
   }
-
-  const book = await replaceBook(id, value);
-  res.json(book);
 });
 
-app.delete('/api/books/:id', async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) return res.status(400).json({ error: `Book id must be a positive integer, got "${req.params.id}"` });
-
-  const deleted = await deleteBook(id);
-  if (!deleted) return res.status(404).json({ error: `Book ${id} not found` });
-
-  // 204 means "no content": end() sends the status with an empty body.
-  res.status(204).end();
+app.delete('/api/books/:id', async (req, res, next) => {
+  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+  try {
+    const book = await Book.findByIdAndDelete(req.params.id);
+    if (!book) return res.status(404).json({ error: `Book ${req.params.id} not found` });
+    // 204 means "no content": end() sends the status with an empty body.
+    res.status(204).end();
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
 });
 
 // Computed from the current data on every request, never stored.
