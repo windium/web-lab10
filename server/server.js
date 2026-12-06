@@ -1,10 +1,14 @@
 import express from 'express';
 import cors from 'cors';
+import mongoose from 'mongoose';
+import Author from './models/Author.js';
+import Book from './models/Book.js';
 import { getAllBooks, getBookById, isDuplicate, createBook, replaceBook, deleteBook } from './booksStore.js';
 import { parseId, validateBook, pickPatchFields, validateListQuery } from './validate.js';
 
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/readinglist';
 
 const app = express();
 
@@ -203,6 +207,26 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Something went wrong' });
 });
 
-app.listen(PORT, () => {
-  console.log(`Reading List API on http://localhost:${PORT} (allowed origin: ${CLIENT_ORIGIN})`);
-});
+// Never print a password that may be part of the connection string.
+const safeUri = (uri) => uri.replace(/\/\/[^@/]*@/, '//***@');
+
+// Connect first, listen second: the API never accepts a request it cannot answer.
+async function start() {
+  try {
+    // A short timeout so a missing database is reported in seconds, not after 30 s.
+    await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+    // Builds the indexes (including the unique ones) before the first request.
+    await Promise.all([Author.init(), Book.init()]);
+  } catch (err) {
+    console.error(`Could not connect to MongoDB at ${safeUri(MONGODB_URI)}: ${err.message}`);
+    console.error('Is the database running? Start it with `docker compose up -d` in the repository root.');
+    process.exit(1);
+  }
+  console.log(`Connected to MongoDB (${mongoose.connection.name})`);
+
+  app.listen(PORT, () => {
+    console.log(`Reading List API on http://localhost:${PORT} (allowed origin: ${CLIENT_ORIGIN})`);
+  });
+}
+
+start();
