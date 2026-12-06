@@ -326,27 +326,47 @@ app.delete('/api/books/:id', async (req, res, next) => {
   }
 });
 
-// Computed from the current data on every request, never stored.
-app.get('/api/stats', async (req, res) => {
-  const all = await getAllBooks();
-  const read = all.filter((book) => book.read).length;
-  const rated = all.filter((book) => book.rating !== null);
-  const averageRating =
-    rated.length === 0
-      ? null
-      : Math.round((rated.reduce((sum, book) => sum + book.rating, 0) / rated.length) * 10) / 10;
-  const byGenre = all.reduce(
-    (counts, book) => ({ ...counts, [book.genre]: (counts[book.genre] ?? 0) + 1 }),
-    {},
-  );
+// ---------------------------------------------------------------------------
+// Statistics: computed by MongoDB on every request, never stored
+// ---------------------------------------------------------------------------
 
-  res.json({ total: all.length, read, unread: all.length - read, averageRating, byGenre });
+app.get('/api/stats', async (req, res, next) => {
+  try {
+    // Two small aggregation pipelines instead of loading every book into JavaScript.
+    const [[summary], genres] = await Promise.all([
+      Book.aggregate([
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            read: { $sum: { $cond: ['$read', 1, 0] } },
+            averageRating: { $avg: '$rating' }, // $avg skips null ratings
+          },
+        },
+      ]),
+      Book.aggregate([{ $group: { _id: '$genre', count: { $sum: 1 } } }, { $sort: { _id: 1 } }]),
+    ]);
+
+    const total = summary?.total ?? 0;
+    const read = summary?.read ?? 0;
+    const average = summary?.averageRating ?? null; // null when no book is rated
+    res.json({
+      total,
+      read,
+      unread: total - read,
+      averageRating: average === null ? null : Math.round(average * 10) / 10,
+      // Only genres that have at least one book appear here.
+      byGenre: Object.fromEntries(genres.map((g) => [g._id, g.count])),
+    });
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
 });
 
 // Deliberate failure, kept on purpose to prove that an error thrown inside an
 // async handler reaches the error middleware (documented in the README).
 app.get('/api/crash', async (req, res) => {
-  await getAllBooks();
+  await Book.estimatedDocumentCount();
   throw new Error('Deliberate crash to test the error-handling middleware');
 });
 
