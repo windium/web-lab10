@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import Author from './models/Author.js';
-import Book from './models/Book.js';
+import Book, { GENRES } from './models/Book.js';
 import { getAllBooks, getBookById, isDuplicate, createBook, replaceBook, deleteBook } from './booksStore.js';
 import { parseId, validateBook, pickPatchFields, validateListQuery } from './validate.js';
 
@@ -147,64 +147,93 @@ app.delete('/api/authors/:id', async (req, res, next) => {
   }
 });
 
-// Compare two books by one field. Books without a rating always go last,
-// whatever the order, so the null check happens before applying `order`.
-function compareBooks(a, b, sort, order) {
-  const direction = order === 'desc' ? -1 : 1;
-  if (sort === 'rating') {
-    if (a.rating === null && b.rating === null) return a.id - b.id;
-    if (a.rating === null) return 1;
-    if (b.rating === null) return -1;
+// ---------------------------------------------------------------------------
+// Books: reading
+// ---------------------------------------------------------------------------
+
+const LIST_PARAMS = ['genre', 'read', 'author', 'tag', 'q', 'sort', 'order', 'limit', 'page'];
+const SORT_FIELDS = ['title', 'year', 'rating', 'createdAt'];
+
+// Escapes every character that has a meaning in a regular expression, so a search
+// for "c++ (2nd)" looks for exactly that text instead of breaking the query.
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Checks the query string of GET /api/books and turns it into a MongoDB filter,
+// a sort and paging values. Returns { error } for the first problem found.
+function parseListQuery(query) {
+  for (const [name, value] of Object.entries(query)) {
+    if (!LIST_PARAMS.includes(name)) return { error: `Unknown query parameter "${name}"` };
+    if (typeof value !== 'string') return { error: `Query parameter "${name}" must be given once` };
   }
-  let result;
-  if (sort === 'title' || sort === 'author') {
-    result = a[sort].localeCompare(b[sort], undefined, { sensitivity: 'base' });
-  } else {
-    result = a[sort] - b[sort];
+
+  const filter = {};
+  if (query.genre !== undefined) {
+    if (!GENRES.includes(query.genre)) return { error: `genre must be one of: ${GENRES.join(', ')}` };
+    filter.genre = query.genre;
   }
-  // Tie-breaker on id keeps the order stable and predictable.
-  return result !== 0 ? result * direction : a.id - b.id;
+  if (query.read !== undefined) {
+    if (query.read !== 'true' && query.read !== 'false') return { error: 'read must be true or false' };
+    filter.read = query.read === 'true';
+  }
+  if (query.author !== undefined) {
+    if (!isValidId(query.author)) return { error: 'author must be an author id' };
+    filter.author = query.author;
+  }
+  if (query.tag !== undefined) {
+    const tag = query.tag.trim().toLowerCase(); // tags are stored trimmed and in lower case
+    if (tag === '' || tag.length > 20) return { error: 'tag must be 1 to 20 characters' };
+    filter.tags = tag; // matches books whose tags array contains this tag
+  }
+  if (query.q !== undefined && query.q.trim() !== '') {
+    filter.title = { $regex: escapeRegExp(query.q.trim()), $options: 'i' };
+  }
+
+  const sortField = query.sort ?? 'createdAt';
+  if (!SORT_FIELDS.includes(sortField)) return { error: `sort must be one of: ${SORT_FIELDS.join(', ')}` };
+  const order = query.order ?? 'asc';
+  if (order !== 'asc' && order !== 'desc') return { error: 'order must be asc or desc' };
+  const direction = order === 'asc' ? 1 : -1;
+  // _id as a tie-breaker keeps the order (and therefore the pages) stable.
+  const sort = { [sortField]: direction, _id: direction };
+
+  const limit = query.limit === undefined ? 10 : Number(query.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) return { error: 'limit must be a whole number from 1 to 50' };
+  const page = query.page === undefined ? 1 : Number(query.page);
+  if (!Number.isInteger(page) || page < 1) return { error: 'page must be a whole number of at least 1' };
+
+  return { value: { filter, sort, limit, page } };
 }
 
-app.get('/api/books', async (req, res) => {
-  const { error, value: options } = validateListQuery(req.query);
+app.get('/api/books', async (req, res, next) => {
+  const { error, value } = parseListQuery(req.query);
   if (error) return res.status(400).json({ error });
+  const { filter, sort, limit, page } = value;
 
-  const all = await getAllBooks();
-  const filtered = all.filter((book) => {
-    if (options.genre !== null && book.genre !== options.genre) return false;
-    if (options.read !== null && book.read !== options.read) return false;
-    if (options.q !== null) {
-      // Search title and author separately so a match cannot span both.
-      const inTitle = book.title.toLowerCase().includes(options.q);
-      const inAuthor = book.author.toLowerCase().includes(options.q);
-      if (!inTitle && !inAuthor) return false;
-    }
-    return true;
-  });
-
-  // toSorted() returns a new array; the stored data is never reordered.
-  const sorted = filtered.toSorted((a, b) => compareBooks(a, b, options.sort, options.order));
-  const start = (options.page - 1) * options.limit;
-  const items = sorted.slice(start, start + options.limit);
-
-  res.json({
-    items,
-    total: sorted.length,
-    page: options.page,
-    limit: options.limit,
-    totalPages: Math.max(1, Math.ceil(sorted.length / options.limit)),
-  });
+  try {
+    // The page and the total are independent queries, so they run at the same time.
+    const [books, total] = await Promise.all([
+      Book.find(filter)
+        .sort(sort)
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate('author', 'name'),
+      Book.countDocuments(filter),
+    ]);
+    res.set('X-Total-Count', String(total)).json(books);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
 });
 
-app.get('/api/books/:id', async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) return res.status(400).json({ error: `Book id must be a positive integer, got "${req.params.id}"` });
-
-  const book = await getBookById(id);
-  if (!book) return res.status(404).json({ error: `Book ${id} not found` });
-
-  res.json(book);
+app.get('/api/books/:id', async (req, res, next) => {
+  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+  try {
+    const book = await Book.findById(req.params.id).populate('author', 'name');
+    if (!book) return res.status(404).json({ error: `Book ${req.params.id} not found` });
+    res.json(book);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
 });
 
 app.post('/api/books', async (req, res) => {
