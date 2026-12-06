@@ -1,6 +1,6 @@
 import BookItem from './BookItem.jsx';
 
-export default function BookList({ books, loading, error, onPatch, onReplace, onDelete }) {
+export default function BookList({ books, authors, loading, error, onPatch, onReplace, onDelete }) {
   if (error) {
     return <p className="state state-error" role="alert">Could not load books: {error}</p>;
   }
@@ -14,7 +14,14 @@ export default function BookList({ books, loading, error, onPatch, onReplace, on
   return (
     <ul className="book-list" aria-busy={loading}>
       {books.map((book) => (
-        <BookItem key={book.id} book={book} onPatch={onPatch} onReplace={onReplace} onDelete={onDelete} />
+        <BookItem
+          key={book.id}
+          book={book}
+          authors={authors}
+          onPatch={onPatch}
+          onReplace={onReplace}
+          onDelete={onDelete}
+        />
       ))}
     </ul>
   );

@@ -1,14 +1,14 @@
 import { GENRES } from '../constants.js';
 
 // Controlled inputs: every change goes up to App, which asks the server for a new list.
-export default function Controls({ filters, onChange }) {
+export default function Controls({ filters, authors, onChange }) {
   const update = (field) => (event) => onChange({ ...filters, [field]: event.target.value });
 
   return (
     <section className="controls" aria-label="Search, filter and sort">
       <label>
         Search
-        <input type="search" value={filters.q} onChange={update('q')} placeholder="Title or author" />
+        <input type="search" value={filters.q} onChange={update('q')} placeholder="Text in the title" />
       </label>
       <label>
         Genre
@@ -17,6 +17,17 @@ export default function Controls({ filters, onChange }) {
           {GENRES.map((genre) => (
             <option key={genre} value={genre}>
               {genre}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Author
+        <select value={filters.author} onChange={update('author')}>
+          <option value="">All authors</option>
+          {authors.map((author) => (
+            <option key={author.id} value={author.id}>
+              {author.name}
             </option>
           ))}
         </select>
@@ -32,9 +43,8 @@ export default function Controls({ filters, onChange }) {
       <label>
         Sort by
         <select value={filters.sort} onChange={update('sort')}>
-          <option value="">Added (id)</option>
+          <option value="">Date added</option>
           <option value="title">Title</option>
-          <option value="author">Author</option>
           <option value="year">Year</option>
           <option value="rating">Rating</option>
         </select>

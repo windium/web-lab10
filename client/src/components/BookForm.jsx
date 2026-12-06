@@ -7,7 +7,7 @@ function toFormValues(book) {
   if (!book) return EMPTY_FORM;
   return {
     title: book.title,
-    author: book.author,
+    author: book.author?.id ?? '', // the API sends the populated author { id, name }
     year: String(book.year),
     genre: book.genre,
     read: book.read,
@@ -30,7 +30,7 @@ function toBook(values) {
 }
 
 // Used both to add a book (no `book` prop) and to edit one with PUT (`book` given).
-export default function BookForm({ book = null, onSubmit, onCancel }) {
+export default function BookForm({ book = null, authors, onSubmit, onCancel }) {
   const [values, setValues] = useState(() => toFormValues(book));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(null);
@@ -65,7 +65,14 @@ export default function BookForm({ book = null, onSubmit, onCancel }) {
         </label>
         <label>
           Author
-          <input value={values.author} onChange={update('author')} required />
+          <select value={values.author} onChange={update('author')} required>
+            <option value="">Choose an author…</option>
+            {authors.map((author) => (
+              <option key={author.id} value={author.id}>
+                {author.name}
+              </option>
+            ))}
+          </select>
         </label>
         <label>
           Year

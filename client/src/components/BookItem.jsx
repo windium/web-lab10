@@ -3,7 +3,7 @@ import BookForm from './BookForm.jsx';
 
 // One row of the list. The parent's handlers call the API; this component only
 // tracks whether a request is running and shows the server's error message.
-export default function BookItem({ book, onPatch, onReplace, onDelete }) {
+export default function BookItem({ book, authors, onPatch, onReplace, onDelete }) {
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(null);
@@ -45,7 +45,7 @@ export default function BookItem({ book, onPatch, onReplace, onDelete }) {
   if (editing) {
     return (
       <li className="book book-editing">
-        <BookForm book={book} onSubmit={saveEdit} onCancel={() => setEditing(false)} />
+        <BookForm book={book} authors={authors} onSubmit={saveEdit} onCancel={() => setEditing(false)} />
       </li>
     );
   }
@@ -55,7 +55,7 @@ export default function BookItem({ book, onPatch, onReplace, onDelete }) {
       <div className="book-main">
         <strong className="book-title">{book.title}</strong>
         <span className="book-meta">
-          {book.author} · {book.year} · {book.genre}
+          {book.author?.name ?? 'Unknown author'} · {book.year} · {book.genre}
         </span>
         {error && (
           <span className="item-error" role="alert">

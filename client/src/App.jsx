@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createBook, deleteBook, getStats, listBooks, replaceBook, updateBook } from './api/books.js';
+import { listAuthors } from './api/authors.js';
 import { INITIAL_FILTERS } from './constants.js';
 import BookForm from './components/BookForm.jsx';
 import BookList from './components/BookList.jsx';
@@ -15,8 +16,26 @@ export default function App() {
   const [error, setError] = useState(null);
   const [stats, setStats] = useState(null);
   const [statsError, setStatsError] = useState(null);
+  const [authors, setAuthors] = useState([]);
+  const [authorsError, setAuthorsError] = useState(null);
   // Incremented after each confirmed change to trigger a reload.
   const [refreshKey, setRefreshKey] = useState(0);
+  const [authorsKey, setAuthorsKey] = useState(0);
+
+  // The authors feed the select in the forms and the author filter.
+  useEffect(() => {
+    const controller = new AbortController();
+    listAuthors({ signal: controller.signal })
+      .then((data) => {
+        setAuthors(data);
+        setAuthorsError(null);
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return;
+        setAuthorsError(err.message);
+      });
+    return () => controller.abort();
+  }, [authorsKey]);
 
   // Every change of a control asks the server for a new list.
   useEffect(() => {
@@ -97,10 +116,16 @@ export default function App() {
       </header>
       <div className="layout">
         <section className="books">
-          <BookForm onSubmit={handleCreate} />
-          <Controls filters={filters} onChange={setFilters} />
+          {authorsError && (
+            <p className="state state-error" role="alert">
+              Could not load authors: {authorsError}
+            </p>
+          )}
+          <BookForm authors={authors} onSubmit={handleCreate} />
+          <Controls filters={filters} authors={authors} onChange={setFilters} />
           <BookList
             books={books}
+            authors={authors}
             loading={loading}
             error={error}
             onPatch={handlePatch}
