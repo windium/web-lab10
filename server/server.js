@@ -23,13 +23,128 @@ app.use((req, res, next) => {
 });
 
 // Only the client's exact origin may call the API from a browser.
-app.use(cors({ origin: CLIENT_ORIGIN }));
+// exposedHeaders lets the client's JavaScript read these two response headers.
+app.use(cors({ origin: CLIENT_ORIGIN, exposedHeaders: ['X-Total-Count', 'Location'] }));
 
 // Must come before the routes, otherwise req.body is undefined.
 app.use(express.json());
 
 app.get('/api/health', async (req, res) => {
   res.json({ status: 'ok' });
+});
+
+// ---------------------------------------------------------------------------
+// Helpers shared by the routes
+// ---------------------------------------------------------------------------
+
+const AUTHOR_FIELDS = ['name', 'born'];
+
+// Copies only the listed fields that are present in the body. Everything else
+// (id, _id, createdAt, unknown fields) is ignored.
+function pick(body, fields) {
+  const source = body !== null && typeof body === 'object' ? body : {};
+  return Object.fromEntries(fields.filter((field) => source[field] !== undefined).map((field) => [field, source[field]]));
+}
+
+// A malformed id is a 400; a well-formed id that matches nothing is a 404 (checked later).
+// isObjectIdOrHexString accepts only a 24-character hex string (or an ObjectId).
+function isValidId(id) {
+  return mongoose.isObjectIdOrHexString(id);
+}
+
+function sendInvalidId(res, id) {
+  return res.status(400).json({ error: `"${id}" is not a valid id` });
+}
+
+// The one place where database errors become HTTP answers. Every route that talks to
+// MongoDB sends its errors here. Errors that are not the client's fault go on to the
+// error middleware as real server errors (500).
+function handleDbError(err, res, next) {
+  if (err instanceof mongoose.Error.ValidationError) {
+    const details = Object.values(err.errors).map((e) =>
+      e instanceof mongoose.Error.CastError ? `${e.path} has an invalid value (${JSON.stringify(e.value)})` : e.message,
+    );
+    return res.status(400).json({ error: 'Validation failed', details });
+  }
+  if (err instanceof mongoose.Error.CastError) {
+    return res.status(400).json({ error: `${err.path} has an invalid value (${JSON.stringify(err.value)})` });
+  }
+  if (err.code === 11000) {
+    const fields = Object.keys(err.keyPattern ?? {});
+    const message = fields.includes('title')
+      ? 'This author already has a book with this title'
+      : fields.includes('name')
+        ? 'An author with this name already exists'
+        : 'This would create a duplicate';
+    return res.status(409).json({ error: message });
+  }
+  return next(err);
+}
+
+// ---------------------------------------------------------------------------
+// Authors
+// ---------------------------------------------------------------------------
+
+app.get('/api/authors', async (req, res, next) => {
+  try {
+    // Same collation as the unique index, so the order ignores upper/lower case.
+    const authors = await Author.find().collation({ locale: 'en', strength: 2 }).sort({ name: 1 });
+    res.json(authors);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+app.get('/api/authors/:id', async (req, res, next) => {
+  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+  try {
+    const author = await Author.findById(req.params.id);
+    if (!author) return res.status(404).json({ error: `Author ${req.params.id} not found` });
+    res.json(author);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+app.post('/api/authors', async (req, res, next) => {
+  try {
+    const author = await Author.create(pick(req.body, AUTHOR_FIELDS));
+    res.status(201).location(`/api/authors/${author.id}`).json(author);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+app.patch('/api/authors/:id', async (req, res, next) => {
+  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+  try {
+    const author = await Author.findById(req.params.id);
+    if (!author) return res.status(404).json({ error: `Author ${req.params.id} not found` });
+    author.set(pick(req.body, AUTHOR_FIELDS));
+    await author.save(); // validates the whole document
+    res.json(author);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+app.delete('/api/authors/:id', async (req, res, next) => {
+  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+  try {
+    const author = await Author.findById(req.params.id);
+    if (!author) return res.status(404).json({ error: `Author ${req.params.id} not found` });
+    // MongoDB has no foreign keys: our own code keeps books from pointing to nobody.
+    const bookCount = await Book.countDocuments({ author: author._id });
+    if (bookCount > 0) {
+      return res.status(409).json({
+        error: `Cannot delete ${author.name}: ${bookCount} book${bookCount === 1 ? '' : 's'} still reference this author`,
+      });
+    }
+    await author.deleteOne();
+    res.status(204).end();
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
 });
 
 // Compare two books by one field. Books without a rating always go last,
