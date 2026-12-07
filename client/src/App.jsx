@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { createBook, deleteBook, getStats, listBooks, replaceBook, updateBook } from './api/books.js';
 import { createAuthor, deleteAuthor, listAuthors } from './api/authors.js';
 import AuthorsPanel from './components/AuthorsPanel.jsx';
-import { INITIAL_FILTERS } from './constants.js';
+import { INITIAL_FILTERS, PAGE_SIZE } from './constants.js';
+import Pagination from './components/Pagination.jsx';
 import BookForm from './components/BookForm.jsx';
 import BookList from './components/BookList.jsx';
 import Controls from './components/Controls.jsx';
@@ -11,6 +12,7 @@ import './App.css';
 
 export default function App() {
   const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [page, setPage] = useState(1);
   const [books, setBooks] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -43,8 +45,14 @@ export default function App() {
     const controller = new AbortController();
     setLoading(true);
 
-    listBooks(filters, { signal: controller.signal })
+    listBooks({ ...filters, page, limit: PAGE_SIZE }, { signal: controller.signal })
       .then((data) => {
+        // The page became empty (e.g. its last book was deleted): go back one page
+        // instead of showing an empty page. The effect then runs again for that page.
+        if (data.books.length === 0 && page > 1) {
+          setPage((current) => Math.max(1, current - 1));
+          return;
+        }
         setBooks(data.books);
         setTotal(data.total);
         setError(null);
@@ -60,7 +68,7 @@ export default function App() {
     // Cleanup runs before the next effect (and on unmount): cancel the old request
     // so its response can never overwrite a newer one.
     return () => controller.abort();
-  }, [filters, refreshKey]);
+  }, [filters, page, refreshKey]);
 
   // Statistics are fetched on load and again after every successful change.
   useEffect(() => {
@@ -76,6 +84,12 @@ export default function App() {
       });
     return () => controller.abort();
   }, [refreshKey]);
+
+  // A new filter or sort starts again at page 1.
+  function handleFiltersChange(next) {
+    setFilters(next);
+    setPage(1);
+  }
 
   // Called after the server confirmed a change: reload the list and the stats.
   const refresh = () => setRefreshKey((key) => key + 1);
@@ -118,7 +132,7 @@ export default function App() {
     await deleteAuthor(id); // 409 when the author still has books
     setAuthorsKey((key) => key + 1);
     // A filter on a deleted author would match nothing: clear it.
-    if (filters.author === id) setFilters((current) => ({ ...current, author: '' }));
+    if (filters.author === id) handleFiltersChange({ ...filters, author: '' });
   }
 
   return (
@@ -135,7 +149,7 @@ export default function App() {
             </p>
           )}
           <BookForm authors={authors} onSubmit={handleCreate} />
-          <Controls filters={filters} authors={authors} onChange={setFilters} />
+          <Controls filters={filters} authors={authors} onChange={handleFiltersChange} />
           <BookList
             books={books}
             authors={authors}
@@ -145,6 +159,7 @@ export default function App() {
             onReplace={handleReplace}
             onDelete={handleDelete}
           />
+          <Pagination page={page} pageSize={PAGE_SIZE} total={total} disabled={loading} onChange={setPage} />
         </section>
         <div className="sidebar">
           <StatsPanel stats={stats} error={statsError} />
