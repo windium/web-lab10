@@ -57,6 +57,13 @@ export default function BookItem({ book, authors, onPatch, onReplace, onDelete }
         <span className="book-meta">
           {book.author?.name ?? 'Unknown author'} · {book.year} · {book.genre}
         </span>
+        {book.tags.length > 0 && (
+          <ul className="tags" aria-label="Tags">
+            {book.tags.map((tag) => (
+              <li key={tag}>{tag}</li>
+            ))}
+          </ul>
+        )}
         {error && (
           <span className="item-error" role="alert">
             {error}

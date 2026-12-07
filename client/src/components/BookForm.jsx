@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { GENRES } from '../constants.js';
 
-const EMPTY_FORM = { title: '', author: '', year: '', genre: 'fiction', read: false, rating: '' };
+const EMPTY_FORM = { title: '', author: '', year: '', genre: 'fiction', read: false, rating: '', tags: '' };
 
 function toFormValues(book) {
   if (!book) return EMPTY_FORM;
@@ -12,6 +12,7 @@ function toFormValues(book) {
     genre: book.genre,
     read: book.read,
     rating: book.rating === null ? '' : String(book.rating),
+    tags: book.tags.join(', '),
   };
 }
 
@@ -26,6 +27,11 @@ function toBook(values) {
     genre: values.genre,
     read: values.read,
     rating: values.read && values.rating !== '' ? Number(values.rating) : null,
+    // "Sci-Fi, classic," -> ["Sci-Fi", "classic"]; the server trims and lower-cases them.
+    tags: values.tags
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter((tag) => tag !== ''),
   };
 }
 
@@ -102,6 +108,10 @@ export default function BookForm({ book = null, authors, onSubmit, onCancel }) {
               </option>
             ))}
           </select>
+        </label>
+        <label className="wide">
+          Tags (comma-separated, at most 5)
+          <input value={values.tags} onChange={update('tags')} placeholder="sci-fi, classic" />
         </label>
       </div>
       {error && (

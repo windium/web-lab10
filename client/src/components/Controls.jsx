@@ -11,6 +11,10 @@ export default function Controls({ filters, authors, onChange }) {
         <input type="search" value={filters.q} onChange={update('q')} placeholder="Text in the title" />
       </label>
       <label>
+        Tag
+        <input type="search" value={filters.tag} onChange={update('tag')} placeholder="e.g. classic" />
+      </label>
+      <label>
         Genre
         <select value={filters.genre} onChange={update('genre')}>
           <option value="">All genres</option>
