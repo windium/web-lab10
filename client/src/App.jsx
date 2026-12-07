@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createBook, deleteBook, getStats, listBooks, replaceBook, updateBook } from './api/books.js';
-import { listAuthors } from './api/authors.js';
+import { createAuthor, deleteAuthor, listAuthors } from './api/authors.js';
+import AuthorsPanel from './components/AuthorsPanel.jsx';
 import { INITIAL_FILTERS } from './constants.js';
 import BookForm from './components/BookForm.jsx';
 import BookList from './components/BookList.jsx';
@@ -108,6 +109,18 @@ export default function App() {
     refresh();
   }
 
+  async function handleCreateAuthor(author) {
+    await createAuthor(author); // throws on 400/409, the panel shows the message
+    setAuthorsKey((key) => key + 1);
+  }
+
+  async function handleDeleteAuthor(id) {
+    await deleteAuthor(id); // 409 when the author still has books
+    setAuthorsKey((key) => key + 1);
+    // A filter on a deleted author would match nothing: clear it.
+    if (filters.author === id) setFilters((current) => ({ ...current, author: '' }));
+  }
+
   return (
     <main className="app">
       <header>
@@ -133,7 +146,10 @@ export default function App() {
             onDelete={handleDelete}
           />
         </section>
-        <StatsPanel stats={stats} error={statsError} />
+        <div className="sidebar">
+          <StatsPanel stats={stats} error={statsError} />
+          <AuthorsPanel authors={authors} onCreate={handleCreateAuthor} onDelete={handleDeleteAuthor} />
+        </div>
       </div>
     </main>
   );
