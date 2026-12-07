@@ -606,3 +606,99 @@ What this shows:
 - **`db.books.getIndexes()`** – besides the default `_id_` index there is `title_1_author_1` with
   `unique: true` and the collation `locale: 'en', strength: 2`. That index is what rejects a duplicate book
   (also when only the case of the title differs) with error code 11000.
+
+## Reasoning questions
+
+**1. Persistence.** I seeded the database (9 books) and checked `X-Total-Count` after each step. Restarting
+the Node server: still 9 books, because the data is in MongoDB, not in the server's memory any more.
+`docker compose down` then `docker compose up -d`: still 9 – `down` removes the container and the network but
+not volumes. `docker compose down -v` then `up -d`: 0 books and no collections at all (the API answered
+`X-Total-Count: 0` and `GET /api/authors` returned `[]`), because `-v` also deleted the named volume
+`web-lab10_mongo-data`. The line that explains it is `- mongo-data:/data/db` under `volumes:` in
+`compose.yaml`: MongoDB writes its files to `/data/db`, and that folder lives in the named volume, which
+outlives the container until it is deleted explicitly.
+
+**2. unique.** Creating the same book twice (the second time as "TWICE") failed with a `MongoServerError`
+with `code: 11000` and the message `E11000 duplicate key error collection: readinglist.books index:
+title_1_author_1 collation: …`. `unique` is not a validator: Mongoose does not check anything before saving,
+it only uses the option to create a unique index, and it is MongoDB itself that refuses the insert. So the
+error is not a `ValidationError` and has no `errors` object. My `handleDbError` helper checks
+`err.code === 11000` and answers 409; there is no "search first, then insert", which would also have a race
+between two requests.
+
+**3. Update validators.** In a scratch script, `Book.findByIdAndUpdate(id, { year: 3000 })` with no options
+simply saved the year 3000 – no validation at all. With `{ runValidators: true }` it failed with
+`ValidationError: year must not be later than the current year (got 3001)`. But update validators run with
+the *query* as `this`, not the document, so my rating rule (`this.read === true`) cannot see the stored
+`read` value: sending only `{ rating: 4 }` to *Dune*, which **is** read, was wrongly rejected with "rating is
+only allowed when read is true". With find → change → `save()` the whole merged document is validated with the
+real values, so both cases are right, defaults and setters (trim, lowercase) apply, and `updatedAt` changes.
+
+**4. Not found vs invalid.** A malformed id (`not-an-id`) cannot be converted to an ObjectId at all; if it
+reached Mongoose, `findById` would throw a `CastError`. A well-formed id (24 hex characters) that matches
+nothing is a perfectly valid query that simply returns `null`. My routes check the id first with
+`mongoose.isObjectIdOrHexString` and answer **400** for a malformed one; for a valid id with no document they
+answer **404**. (If a cast error happens anyway, the helper also turns it into a 400.)
+
+**5. Embedding vs referencing.** Tags are small strings that belong to one book, are always shown with it and
+have no data of their own, so embedding them means one read and no joins. An author is a thing of its own with
+its own data (`born`), is shared by many books and can be renamed once for all of them, so the book stores a
+reference. If tags got their own data – a description or a colour chosen by the user, or a page listing all
+tags with counts that must be renamed everywhere at once – I would move them to their own collection and
+reference them. In the other direction, if authors were only a name typed per book with no shared data, I
+would embed the name and drop the `authors` collection.
+
+**6. Integrity and populate.** I temporarily disabled the `bookCount > 0` check and deleted Ursula K. Le Guin:
+the API answered 204, and afterwards `GET /api/books/<A Wizard of Earthsea>` returned `"author": null`. In
+mongosh the book still had `author: ObjectId('6b1694b7…df87')` – a dangling reference to a document that no
+longer exists; `populate` could not find it and put `null`. (I then restored the check with
+`git checkout server.js` and reseeded.) With Mongoose's debug option on, a list of ten books sent exactly
+**two** queries: `books.find({})` and then one `authors.find({ _id: { $in: [ …5 ids… ] } })`. `populate`
+collects the distinct author ids of all books on the page and fetches them in one extra query, then puts each
+author into its book in JavaScript – it is not a database join and not one query per book.
+
+**7. Secrets and configuration.** The connection string is only in `server/.env` (my real one) and, as a
+placeholder, in `server/.env.example`; `server.js` and `seed.js` read `process.env.MONGODB_URI` with a
+local default for the Compose database. Only `.env.example` is committed: `.env` is in `.gitignore`. A
+classmate copies `.env.example` to `.env` and changes the value there; for a hosted database (e.g. Atlas, whose
+string contains a password) only that line in their own `.env` changes – no code is edited and nothing secret is
+committed. On a hosting platform the same variable is set in its environment settings.
+
+## Self-study notes
+
+- **Case-insensitive uniqueness.** A unique index can have a *collation*. With
+  `{ locale: 'en', strength: 2 }` MongoDB compares strings ignoring case (strength 1 would also ignore
+  accents). I declared `bookSchema.index({ title: 1, author: 1 }, { unique: true, collation: { locale: 'en',
+  strength: 2 } })`. Tested with the evidence above: "contact" after "Contact" by the same author → 409. The
+  alternative would be a normalised extra field (e.g. `titleLower`) with a normal unique index.
+- **Statistics with `$group`.** I used the aggregation pipeline (`$group` with `$sum`, `$cond` and `$avg`)
+  so MongoDB counts the books and only two tiny results travel to Node, instead of loading every book into
+  JavaScript. `$avg` ignores `null`, which is exactly the "rated books only" average.
+- **`isValidObjectId` vs `isObjectIdOrHexString`.** The documentation says `isValidObjectId` returns true for
+  anything Mongoose *can cast* to an ObjectId, which historically included any 12-character string, while
+  `isObjectIdOrHexString` only accepts an ObjectId or a 24-character hex string. With the Mongoose version used
+  here (9.x) both returned `false` for `"123456789012"`, `"hello-world!"` and `123`, and `true` for a real id;
+  I still use `isObjectIdOrHexString` because it states exactly the rule I want.
+- **Logging queries.** `mongoose.set('debug', true)` (or a function) prints every query Mongoose sends.
+  That is how I saw that `populate` adds one `$in` query (question 6).
+- **`lean()`.** A lean query returns plain JavaScript objects instead of Mongoose documents: faster, but
+  without getters, virtuals, `save()` – and without the schema's `toJSON` transform. In my test the JSON of a
+  normal document had the keys `id,title,author,…` while the lean result had `_id,…,__v`. So I do not use
+  `lean()` for responses; it would leak `_id` and `__v` to the client.
+- **Container logs.** `docker compose logs mongo` (add `-f` to follow, `--tail 50` for the end) shows
+  MongoDB's structured JSON log, for example a `"msg":"Connection accepted"` line each time the server or
+  the seed script connects.
+
+## Challenges
+
+- **The rating rule in PATCH.** My first idea was `findByIdAndUpdate` with `runValidators`, but the rating
+  validator needs `this.read`, which is not available in update validators. Switching to find → change →
+  `save()` fixed it and made PUT's "back to defaults" easy as well.
+- **Pages and the total.** The client used to get `{ items, total }`; now the body is a plain array and the
+  total is a header. The header was invisible to `fetch` until I added `exposedHeaders: ['X-Total-Count',
+  'Location']` to the CORS options.
+- **Empty last page.** After deleting the only book on the last page the list was empty. The list effect now
+  notices an empty page with `page > 1` and steps back one page.
+- **Port already in use.** Port 3000 was taken by another program on my computer; changing `PORT` in
+  `server/.env` and `VITE_API_URL` in `client/.env` was enough, which showed that the configuration through
+  environment variables works.
