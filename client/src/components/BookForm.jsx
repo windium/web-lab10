@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import ErrorMessage from './ErrorMessage.jsx';
 import { GENRES } from '../constants.js';
 
 const EMPTY_FORM = { title: '', author: '', year: '', genre: 'fiction', read: false, rating: '', tags: '' };
@@ -55,7 +56,7 @@ export default function BookForm({ book = null, authors, onSubmit, onCancel }) {
       await onSubmit(toBook(values));
       if (!isEdit) setValues(EMPTY_FORM);
     } catch (err) {
-      setError(err.message);
+      setError(err);
     } finally {
       setPending(false);
     }
@@ -114,11 +115,7 @@ export default function BookForm({ book = null, authors, onSubmit, onCancel }) {
           <input value={values.tags} onChange={update('tags')} placeholder="sci-fi, classic" />
         </label>
       </div>
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorMessage error={error} />
       <div className="form-actions">
         <button type="submit" disabled={pending}>
           {pending ? 'Saving…' : isEdit ? 'Save changes' : 'Add book'}

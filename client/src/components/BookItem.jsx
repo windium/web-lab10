@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import ErrorMessage from './ErrorMessage.jsx';
 import BookForm from './BookForm.jsx';
 
 // One row of the list. The parent's handlers call the API; this component only
@@ -14,7 +15,7 @@ export default function BookItem({ book, authors, onPatch, onReplace, onDelete }
     try {
       await action();
     } catch (err) {
-      setError(err.message);
+      setError(err);
     } finally {
       setPending(false);
     }
@@ -64,11 +65,7 @@ export default function BookItem({ book, authors, onPatch, onReplace, onDelete }
             ))}
           </ul>
         )}
-        {error && (
-          <span className="item-error" role="alert">
-            {error}
-          </span>
-        )}
+        <ErrorMessage error={error} className="item-error" />
       </div>
       <div className="book-actions">
         <label className="inline">

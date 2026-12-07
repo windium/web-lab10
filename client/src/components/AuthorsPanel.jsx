@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import ErrorMessage from './ErrorMessage.jsx';
 
 const EMPTY_AUTHOR = { name: '', born: '' };
 
@@ -56,11 +57,7 @@ export default function AuthorsPanel({ authors, onCreate, onDelete }) {
           {pending ? 'Adding…' : 'Add author'}
         </button>
       </form>
-      {error && (
-        <p className="form-error" role="alert">
-          {error.message}
-        </p>
-      )}
+      <ErrorMessage error={error} />
       <ul className="author-list">
         {authors.map((author) => (
           <li key={author.id}>
